@@ -13,15 +13,35 @@ jobs:
       - name: Configure
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release
 
-      - name: Build
-        run: cmake —build build —config Release
+      - name: Build plugin
+        run: cmake --build build --config Release --target TubeAmp_VST3 TubeAmp_Standalone
 
       - name: List results
         if: always()
-        run: dir build -Recurse -Filter *.vst3
+        run: Get-ChildItem -Recurse build/TubeAmp_artefacts | Select-Object FullName,Length | Format-Table -AutoSize
 
-      - name: Upload
+      - name: Upload plugin
         uses: actions/upload-artifact@v4
         with:
           name: TubeAmp-Windows
-          path: build/TubeAmp_artefacts
+          path: build/TubeAmp_artefacts/Release
+          if-no-files-found: error
+
+      - name: Build Standalone with ASIO
+        id: asio
+        continue-on-error: true
+        run: |
+          $zip = "$env:RUNNER_TEMP\asio.zip"
+          Invoke-WebRequest -Uri "https://download.steinberg.net/sdk_downloads/asiosdk_2.3.3_2019-06-14.zip" -OutFile $zip
+          Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP\asio"
+          $root = (Get-ChildItem "$env:RUNNER_TEMP\asio" -Directory | Select-Object -First 1).FullName
+          $env:CXXFLAGS = "/DJUCE_ASIO=1 /I$root\common /I$root\host /I$root\host\pc"
+          cmake -B build-asio -DCMAKE_BUILD_TYPE=Release -DFETCHCONTENT_SOURCE_DIR_JUCE="$PWD/build/_deps/juce-src"
+          cmake --build build-asio --config Release --target TubeAmp_Standalone
+
+      - name: Upload Standalone with ASIO
+        if: steps.asio.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: TubeAmp-Standalone-ASIO
+          path: build-asio/TubeAmp_artefacts/Release/Standalone
