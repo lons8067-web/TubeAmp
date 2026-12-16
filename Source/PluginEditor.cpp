@@ -1,69 +1,200 @@
 #include "PluginEditor.h"
 
-AmpEditor::AmpEditor (AmpProcessor& p) : AudioProcessorEditor (&p)
+namespace
 {
-    static const char* ids[numKnobs]   { "gate", "input", "gain", "master",
-                                         "bass", "mid", "treble", "presence" };
-    static const char* names[numKnobs] { "GATE", "INPUT", "GAIN", "MASTER",
-                                         "BASS", "MID", "TREBLE", "PRESENCE" };
+    struct PanelDef
+    {
+        const char* title;
+        int row, col, cols;
+        juce::uint32 top, bottom, accent;
+    };
+
+    // Layout grid: 12 columns x 3 rows
+    const PanelDef panels[] =
+    {
+        { "NOISE GATE", 0, 0, 3, 0xff8a2a2a, 0xff4a1515, 0xffff5a4a },
+        { "OVERDRIVE",  0, 3, 4, 0xff3f8f3f, 0xff1f4f1f, 0xffb6ff6a },
+        { "DELAY",      0, 7, 5, 0xff2d5aa0, 0xff162f55, 0xff6ab0ff },
+        { "AMP",        1, 0, 7, 0xff1c1c1e, 0xff0c0c0d, 0xffe0b040 },
+        { "REVERB",     1, 7, 5, 0xff5b3a8c, 0xff2c1c47, 0xffc79bff },
+        { "CABINET",    2, 0, 7, 0xff4a3426, 0xff261a12, 0xffff8c1a },
+        { "EQ",         2, 7, 5, 0xff5c6068, 0xff2d2f34, 0xffd8dde6 }
+    };
+
+    struct KnobDef
+    {
+        const char* id;
+        const char* name;
+        int panel;      // index into panels
+        int col;        // column inside the panel
+    };
+
+    const KnobDef knobDefs[] =
+    {
+        { "gate",      "THRESH",    0, 1 }, { "gateRel",   "RELEASE",   0, 2 },
+        { "odDrive",   "DRIVE",     1, 1 }, { "odTone",    "TONE",      1, 2 }, { "odLevel",   "LEVEL",     1, 3 },
+        { "delayTime", "TIME",      2, 1 }, { "delayFb",   "FEEDBACK",  2, 2 },
+        { "delayTone", "TONE",      2, 3 }, { "delayMix",  "MIX",       2, 4 },
+        { "input",     "INPUT",     3, 0 }, { "gain",      "GAIN",      3, 1 }, { "bass",      "BASS",      3, 2 },
+        { "mid",       "MID",       3, 3 }, { "treble",    "TREBLE",    3, 4 }, { "presence",  "PRESENCE",  3, 5 },
+        { "master",    "MASTER",    3, 6 },
+        { "revSize",   "SIZE",      4, 1 }, { "revDamp",   "DAMP",      4, 2 },
+        { "revWidth",  "WIDTH",     4, 3 }, { "revMix",    "MIX",       4, 4 },
+        { "cabLow",    "LOW CUT",   5, 2 }, { "cabHigh",   "HIGH CUT",  5, 3 }, { "cabRes",    "RESONANCE", 5, 4 },
+        { "cabMic",    "MIC",       5, 5 }, { "cabLevel",  "LEVEL",     5, 6 },
+        { "eqLow",     "LOW",       6, 1 }, { "eqMidG",    "MID",       6, 2 },
+        { "eqMidF",    "MID FREQ",  6, 3 }, { "eqHigh",    "HIGH",      6, 4 }
+    };
+
+    struct ToggleDef { const char* id; int panel; };
+
+    const ToggleDef toggleDefs[] =
+    {
+        { "gateOn", 0 }, { "odOn", 1 }, { "delayOn", 2 }, { "revOn", 4 }, { "eqOn", 6 }
+    };
+}
+
+constexpr int AmpEditor::rowY[3];
+
+AmpEditor::AmpEditor (AmpProcessor& p) : AudioProcessorEditor (&p), processor (p)
+{
+    setLookAndFeel (&laf);
 
     for (int i = 0; i < numKnobs; ++i)
     {
         auto& k = knobs[(size_t) i];
+        const auto& d = knobDefs[i];
+        const juce::Colour accent (panels[d.panel].accent);
 
         k.slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-        k.slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 70, 18);
-        k.slider.setColour (juce::Slider::rotarySliderFillColourId, juce::Colour (0xffff8c1a));
-        k.slider.setColour (juce::Slider::thumbColourId, juce::Colours::white);
+        k.slider.setRotaryParameters (juce::MathConstants<float>::pi * 1.2f,
+                                      juce::MathConstants<float>::pi * 2.8f, true);
+        k.slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 74, 16);
+        k.slider.setColour (juce::Slider::rotarySliderFillColourId, accent);
         k.slider.setColour (juce::Slider::textBoxTextColourId, juce::Colours::white);
         k.slider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
         addAndMakeVisible (k.slider);
 
-        k.label.setText (names[i], juce::dontSendNotification);
+        k.label.setText (d.name, juce::dontSendNotification);
         k.label.setJustificationType (juce::Justification::centred);
-        k.label.setColour (juce::Label::textColourId, juce::Colour (0xffd9d9d9));
-        k.label.setFont (juce::FontOptions (14.0f, juce::Font::bold));
+        k.label.setColour (juce::Label::textColourId, juce::Colour (0xffe6e6e6));
+        k.label.setFont (juce::FontOptions (12.0f, juce::Font::bold));
         addAndMakeVisible (k.label);
 
-        k.attachment = std::make_unique<SliderAtt> (p.apvts, ids[i], k.slider);
+        k.attachment = std::make_unique<SliderAtt> (p.apvts, d.id, k.slider);
     }
 
-    cabButton.setColour (juce::ToggleButton::textColourId, juce::Colours::white);
-    cabButton.setColour (juce::ToggleButton::tickColourId, juce::Colour (0xffff8c1a));
-    addAndMakeVisible (cabButton);
-    cabAttachment = std::make_unique<ButtonAtt> (p.apvts, "cab", cabButton);
+    for (int i = 0; i < numToggles; ++i)
+    {
+        auto& t = toggles[(size_t) i];
+        t.setColour (juce::ToggleButton::tickColourId, juce::Colour (panels[toggleDefs[i].panel].accent));
+        addAndMakeVisible (t);
+        toggleAtts[(size_t) i] = std::make_unique<ButtonAtt> (p.apvts, toggleDefs[i].id, t);
+    }
 
-    setSize (560, 380);
+    // Cabinet selector + IR loader
+    cabBox.addItemList (p.apvts.getParameter ("cabType")->getAllValueStrings(), 1);
+    cabBox.setColour (juce::ComboBox::backgroundColourId, juce::Colour (0xff1a1a1d));
+    cabBox.setColour (juce::ComboBox::textColourId, juce::Colours::white);
+    cabBox.setColour (juce::ComboBox::outlineColourId, juce::Colour (0xffff8c1a));
+    cabBox.setColour (juce::ComboBox::arrowColourId, juce::Colour (0xffff8c1a));
+    addAndMakeVisible (cabBox);
+    cabAtt = std::make_unique<ComboAtt> (p.apvts, "cabType", cabBox);
+
+    loadIrButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff2a2a2f));
+    loadIrButton.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
+    addAndMakeVisible (loadIrButton);
+
+    irLabel.setColour (juce::Label::textColourId, juce::Colour (0xffd9c7b8));
+    irLabel.setFont (juce::FontOptions (12.0f));
+    const auto irPath = p.apvts.state.getProperty ("irPath").toString();
+    irLabel.setText (irPath.isNotEmpty() ? juce::File (irPath).getFileName() : "no IR loaded",
+                     juce::dontSendNotification);
+    addAndMakeVisible (irLabel);
+
+    loadIrButton.onClick = [this]
+    {
+        juce::Component::SafePointer<AmpEditor> safe (this);
+        chooser = std::make_unique<juce::FileChooser> ("Select cabinet impulse response",
+                                                       juce::File(), "*.wav;*.aiff;*.aif;*.flac");
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                              [safe] (const juce::FileChooser& fc)
+        {
+            if (safe == nullptr) return;
+            const auto f = fc.getResult();
+            if (! f.existsAsFile()) return;
+
+            safe->processor.loadIR (f);
+            safe->irLabel.setText (f.getFileName(), juce::dontSendNotification);
+
+            if (auto* prm = safe->processor.apvts.getParameter ("cabType"))
+                prm->setValueNotifyingHost (prm->convertTo0to1 (5.0f));   // switch to "Custom IR"
+        });
+    };
+
+    setSize (1100, 550);
+}
+
+AmpEditor::~AmpEditor()
+{
+    setLookAndFeel (nullptr);
 }
 
 void AmpEditor::paint (juce::Graphics& g)
 {
-    g.fillAll (juce::Colour (0xff1a1a1d));
-
-    g.setColour (juce::Colour (0xff2a2a2f));
-    g.fillRoundedRectangle (getLocalBounds().toFloat().reduced (8.0f), 10.0f);
+    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff2a2a2f), 0.0f, 0.0f,
+                                             juce::Colour (0xff0f0f11), 0.0f, (float) getHeight(), false));
+    g.fillAll();
 
     g.setColour (juce::Colour (0xffff8c1a));
-    g.setFont (juce::FontOptions (26.0f, juce::Font::bold));
-    g.drawText ("TUBE AMP", 24, 14, 300, 36, juce::Justification::centredLeft);
+    g.setFont (juce::FontOptions (28.0f, juce::Font::bold));
+    g.drawText ("TUBE AMP", 20, 8, 220, 40, juce::Justification::centredLeft);
+    g.setColour (juce::Colours::grey);
+    g.setFont (juce::FontOptions (13.0f));
+    g.drawText ("gate  /  overdrive  /  preamp  /  cabinet  /  eq  /  delay  /  reverb",
+                230, 8, 700, 40, juce::Justification::centredLeft);
+
+    for (const auto& pd : panels)
+    {
+        const juce::Rectangle<float> r ((float) (10 + pd.col * cellW + 3), (float) rowY[pd.row],
+                                        (float) (pd.cols * cellW - 6), 150.0f);
+        g.setGradientFill (juce::ColourGradient (juce::Colour (pd.top), r.getX(), r.getY(),
+                                                 juce::Colour (pd.bottom), r.getX(), r.getBottom(), false));
+        g.fillRoundedRectangle (r, 10.0f);
+        g.setColour (juce::Colour (pd.accent).withAlpha (0.8f));
+        g.drawRoundedRectangle (r, 10.0f, 2.0f);
+
+        g.setColour (juce::Colours::white.withAlpha (0.9f));
+        g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
+        g.drawText (pd.title, r.toNearestInt().reduced (14, 4).removeFromTop (20),
+                    juce::Justification::centredRight);
+    }
 }
 
 void AmpEditor::resized()
 {
-    auto area = getLocalBounds().reduced (20);
-    area.removeFromTop (44);                         // title
-    auto bottom = area.removeFromBottom (32);        // cab button row
-    cabButton.setBounds (bottom.removeFromLeft (140));
-
-    const int rows = 2, cols = 4;
-    const int cw = area.getWidth() / cols;
-    const int rh = area.getHeight() / rows;
+    auto cellRect = [] (int row, int col, int span = 1)
+    {
+        return juce::Rectangle<int> (10 + col * cellW, rowY[row] + 26, span * cellW, 118);
+    };
 
     for (int i = 0; i < numKnobs; ++i)
     {
-        auto cell = juce::Rectangle<int> (area.getX() + (i % cols) * cw,
-                                          area.getY() + (i / cols) * rh, cw, rh).reduced (6);
-        knobs[(size_t) i].label.setBounds (cell.removeFromTop (20));
-        knobs[(size_t) i].slider.setBounds (cell);
+        const auto& d = knobDefs[i];
+        auto r = cellRect (panels[d.panel].row, panels[d.panel].col + d.col);
+        knobs[(size_t) i].label.setBounds (r.removeFromTop (18));
+        knobs[(size_t) i].slider.setBounds (r);
     }
+
+    for (int i = 0; i < numToggles; ++i)
+    {
+        const auto& pd = panels[toggleDefs[i].panel];
+        toggles[(size_t) i].setBounds (cellRect (pd.row, pd.col).reduced (8, 34));
+    }
+
+    // Cabinet panel: selector in the first two cells
+    const auto cab = cellRect (2, 0, 2);
+    cabBox.setBounds (cab.getX() + 8, cab.getY() + 8, cab.getWidth() - 16, 26);
+    loadIrButton.setBounds (cab.getX() + 8, cab.getY() + 42, cab.getWidth() - 16, 26);
+    irLabel.setBounds (cab.getX() + 8, cab.getY() + 74, cab.getWidth() - 16, 20);
 }
