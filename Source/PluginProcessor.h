@@ -43,6 +43,8 @@ private:
     using SmoothedMul = juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative>;
     using Delay       = juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Linear>;
 
+    static constexpr int numEqBands = 10;
+
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     static void setCoeffs (Stage& s, Coeffs::Ptr c) { *s.state = *c; }
     void updateTone (bool force);
@@ -52,17 +54,17 @@ private:
     std::unique_ptr<Oversampler> oversampler;
 
     Stage tightHP;
-    Stage interHP, interLP;
+    Stage interHP, interLP, inter2HP, inter2LP;
     Stage bassF, midF, trebleF, presenceF;
     Stage outHP;
     Stage cabHP, cabRes, cabDip, cabPeak, cabLP1, cabLP2;
-    Stage eqLowF, eqMidF, eqHighF;
+    std::array<Stage, numEqBands> eqBands;
 
     juce::dsp::Convolution convolution;
     Delay delayLine;
     juce::dsp::Reverb reverb;
 
-    SmoothedMul g1, g2, odGain, odLevel;
+    SmoothedMul g1, g2, g3, odGain, odLevel;
     Smoothed masterSmooth, delaySamples;
 
     // Overdrive pedal state (one-pole filters, per channel, oversampled rate)
@@ -75,13 +77,16 @@ private:
 
     float lastInputGain = 1.0f;
     float lastCabGain = 1.0f;
+    float lastEqIn = 1.0f, lastEqOut = 1.0f;
     float env = 0.0f, gateGain = 1.0f;
     float gateAttack = 0.01f, envRelease = 0.999f;
     double sampleRate = 44100.0;
     double osRate = 176400.0;
-    float lastTone[4] { -1.f, -1.f, -1.f, -1.f };
+    int lastModel = -1;
+    float lastTone[5] { -1.f, -1.f, -1.f, -1.f, -1.f };
     float lastCab[5] { -1.f, -1.f, -1.f, -1.f, -1.f };
-    float lastEq[4] { -99.f, -99.f, -99.f, -99.f };
+    float lastEq[numEqBands];
+    bool eqActive[numEqBands];
     float lastRev[4] { -1.f, -1.f, -1.f, -1.f };
 
     std::atomic<float>* pInput    = nullptr;
@@ -91,6 +96,7 @@ private:
     std::atomic<float>* pTreble   = nullptr;
     std::atomic<float>* pPresence = nullptr;
     std::atomic<float>* pMaster   = nullptr;
+    std::atomic<float>* pAmpModel = nullptr;
     std::atomic<float>* pGateOn   = nullptr;
     std::atomic<float>* pGate     = nullptr;
     std::atomic<float>* pGateRel  = nullptr;
@@ -105,10 +111,9 @@ private:
     std::atomic<float>* pCabMic   = nullptr;
     std::atomic<float>* pCabLevel = nullptr;
     std::atomic<float>* pEqOn     = nullptr;
-    std::atomic<float>* pEqLow    = nullptr;
-    std::atomic<float>* pEqMidG   = nullptr;
-    std::atomic<float>* pEqMidF   = nullptr;
-    std::atomic<float>* pEqHigh   = nullptr;
+    std::atomic<float>* pEqVol    = nullptr;
+    std::atomic<float>* pEqGain   = nullptr;
+    std::atomic<float>* pEqBand[numEqBands] {};
     std::atomic<float>* pDelayOn  = nullptr;
     std::atomic<float>* pDelayTime = nullptr;
     std::atomic<float>* pDelayFb  = nullptr;

@@ -14,7 +14,37 @@ namespace
     // Knob 0..10 -> -12..+12 dB
     inline float knobToDb (float k) { return (k - 5.0f) * 2.4f; }
 
-    // Character of each modelled speaker cabinet
+    // ---- Amp voicings ---------------------------------------------------
+    struct AmpVoicing
+    {
+        float g1Base, g1Range;       // stage gains in dB: base + gainKnob * range
+        float g2Base, g2Range;
+        float g3Base, g3Range;
+        float bias1, bias2, bias3;   // asymmetry of each clipping stage
+        float out1, out2, out3;      // level after each stage
+        bool  stage3;                // third gain stage (high gain)
+        float tightHz;               // input high-pass
+        float interHpHz, interLpHz;  // coupling between stages
+        float bassHz, midHz, midQ, midOffsetDb, trebleHz, presHz;
+        float powerDrive;            // power-amp saturation amount
+    };
+
+    const AmpVoicing voicings[3] =
+    {
+        // 0: Custom Tube - the original voicing
+        { 6.f, 3.0f,  6.f, 1.5f,  0.f, 0.0f,  0.20f, 0.10f, 0.00f,  0.9f, 0.80f, 0.00f, false,
+          80.f, 140.f, 7000.f,  100.f, 700.f, 0.8f,  0.f, 3200.f, 5500.f,  1.2f },
+
+        // 1: Marshall Plexi - medium gain, mid-forward, loose bright crunch, power-amp compression
+        { 4.f, 2.6f,  6.f, 1.6f,  0.f, 0.0f,  0.15f, 0.08f, 0.00f,  0.9f, 0.80f, 0.00f, false,
+          70.f, 120.f, 8000.f,  100.f, 650.f, 0.9f,  2.f, 3000.f, 4500.f,  1.7f },
+
+        // 2: Mesa Dual Rectifier - high gain, three cascaded stages, tight low end, scooped mids
+        { 8.f, 3.0f,  8.f, 2.4f,  6.f, 1.6f,  0.25f, 0.12f, 0.05f,  0.85f, 0.80f, 0.75f, true,
+          90.f, 220.f, 6000.f,   90.f, 500.f, 1.1f, -4.f, 3500.f, 6000.f,  1.4f }
+    };
+
+    // ---- Cabinets -------------------------------------------------------
     struct CabShape
     {
         float resHz, resDb, resQ;   // low "thump" resonance
@@ -29,6 +59,12 @@ namespace
         {  85.f, 4.5f, 1.0f,  450.f, -2.0f, 0.9f, 2000.f, 4.5f, 0.9f },  // 4x12 Classic
         {  95.f, 3.0f, 1.3f,  650.f, -4.0f, 0.8f, 3200.f, 3.5f, 1.1f }   // 4x12 Modern
     };
+
+    // ---- 10-band graphic EQ (MXR M108 style) ---------------------------
+    const char* eqIds[10]  { "eq0", "eq1", "eq2", "eq3", "eq4", "eq5", "eq6", "eq7", "eq8", "eq9" };
+    const char* eqNames[10] { "EQ 31 Hz", "EQ 62 Hz", "EQ 125 Hz", "EQ 250 Hz", "EQ 500 Hz",
+                              "EQ 1 kHz", "EQ 2 kHz", "EQ 4 kHz", "EQ 8 kHz", "EQ 16 kHz" };
+    const float eqFreqs[10] { 31.25f, 62.5f, 125.0f, 250.0f, 500.0f, 1000.0f, 2000.0f, 4000.0f, 8000.0f, 16000.0f };
 }
 
 AmpProcessor::AmpProcessor()
@@ -41,7 +77,7 @@ AmpProcessor::AmpProcessor()
 
     pInput = get ("input");   pGain = get ("gain");     pBass = get ("bass");
     pMid = get ("mid");       pTreble = get ("treble"); pPresence = get ("presence");
-    pMaster = get ("master");
+    pMaster = get ("master"); pAmpModel = get ("ampModel");
 
     pGateOn = get ("gateOn"); pGate = get ("gate");     pGateRel = get ("gateRel");
     pOdOn = get ("odOn");     pOdDrive = get ("odDrive"); pOdTone = get ("odTone");
@@ -50,8 +86,13 @@ AmpProcessor::AmpProcessor()
     pCabType = get ("cabType"); pCabLow = get ("cabLow"); pCabHigh = get ("cabHigh");
     pCabRes = get ("cabRes");   pCabMic = get ("cabMic"); pCabLevel = get ("cabLevel");
 
-    pEqOn = get ("eqOn");     pEqLow = get ("eqLow");   pEqMidG = get ("eqMidG");
-    pEqMidF = get ("eqMidF"); pEqHigh = get ("eqHigh");
+    pEqOn = get ("eqOn"); pEqVol = get ("eqVol"); pEqGain = get ("eqGain");
+    for (int i = 0; i < numEqBands; ++i)
+    {
+        pEqBand[i] = get (eqIds[i]);
+        lastEq[i] = -99.0f;
+        eqActive[i] = false;
+    }
 
     pDelayOn = get ("delayOn");     pDelayTime = get ("delayTime"); pDelayFb = get ("delayFb");
     pDelayTone = get ("delayTone"); pDelayMix = get ("delayMix");
@@ -88,6 +129,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout AmpProcessor::createLayout()
     addFloat ("odLevel", "OD Level", -24.0f,  6.0f, -4.0f);
 
     // Amp
+    layout.add (std::make_unique<juce::AudioParameterChoice> (
+        juce::ParameterID { "ampModel", 1 }, "Amp Model",
+        juce::StringArray { "Custom Tube", "Marshall Plexi", "Mesa Dual Rectifier" }, 0));
     addFloat ("input",    "Input",    -12.0f, 12.0f,  0.0f);
     addFloat ("gain",     "Gain",       0.0f, 10.0f,  5.0f);
     addFloat ("bass",     "Bass",       0.0f, 10.0f,  5.0f);
@@ -107,14 +151,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout AmpProcessor::createLayout()
     addFloat ("cabMic",   "Cab Mic",        0.0f,   10.0f,    5.0f);
     addFloat ("cabLevel", "Cab Level",    -12.0f,   12.0f,    0.0f);
 
-    // Post-cabinet EQ
+    // 10-band graphic EQ after the cabinet
     addBool  ("eqOn",   "EQ On", false);
-    addFloat ("eqLow",  "EQ Low",  -12.0f, 12.0f, 0.0f);
-    addFloat ("eqMidG", "EQ Mid",  -12.0f, 12.0f, 0.0f);
-    layout.add (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID { "eqMidF", 1 }, "EQ Mid Freq",
-        juce::NormalisableRange<float> (200.0f, 5000.0f, 1.0f, 0.4f), 800.0f));
-    addFloat ("eqHigh", "EQ High", -12.0f, 12.0f, 0.0f);
+    addFloat ("eqVol",  "EQ Volume", -12.0f, 12.0f, 0.0f);
+    addFloat ("eqGain", "EQ Gain",   -12.0f, 12.0f, 0.0f);
+    for (int i = 0; i < numEqBands; ++i)
+        addFloat (eqIds[i], eqNames[i], -12.0f, 12.0f, 0.0f);
 
     // Delay
     addBool  ("delayOn",   "Delay On", false);
@@ -155,11 +197,14 @@ void AmpProcessor::prepareToPlay (double sr, int samplesPerBlock)
     juce::dsp::ProcessSpec osSpec { osRate, (juce::uint32) samplesPerBlock * 4, nCh };
 
     for (auto* s : { &tightHP, &bassF, &midF, &trebleF, &presenceF, &outHP,
-                     &cabHP, &cabRes, &cabDip, &cabPeak, &cabLP1, &cabLP2,
-                     &eqLowF, &eqMidF, &eqHighF })
+                     &cabHP, &cabRes, &cabDip, &cabPeak, &cabLP1, &cabLP2 })
         s->prepare (spec);
+    for (auto& s : eqBands)
+        s.prepare (spec);
     interHP.prepare (osSpec);
     interLP.prepare (osSpec);
+    inter2HP.prepare (osSpec);
+    inter2LP.prepare (osSpec);
     convolution.prepare (spec);
 
     delayLine.setMaximumDelayInSamples ((int) (sr * 1.2) + 4);
@@ -168,10 +213,7 @@ void AmpProcessor::prepareToPlay (double sr, int samplesPerBlock)
     reverb.prepare (spec);
     reverb.reset();
 
-    setCoeffs (tightHP, Coeffs::makeHighPass (sr, 80.0f, 0.707f));
-    setCoeffs (interHP, Coeffs::makeHighPass (osRate, 140.0f, 0.707f));
-    setCoeffs (interLP, Coeffs::makeLowPass  (osRate, 7000.0f, 0.707f));
-    setCoeffs (outHP,   Coeffs::makeFirstOrderHighPass (sr, 25.0f));
+    setCoeffs (outHP, Coeffs::makeFirstOrderHighPass (sr, 25.0f));
 
     updateTone (true);
     updateCab (true);
@@ -180,8 +222,10 @@ void AmpProcessor::prepareToPlay (double sr, int samplesPerBlock)
 
     g1.reset (osRate, 0.03);
     g2.reset (osRate, 0.03);
+    g3.reset (osRate, 0.03);
     g1.setCurrentAndTargetValue (dB (6.0f + *pGain * 3.0f));
     g2.setCurrentAndTargetValue (dB (6.0f + *pGain * 1.5f));
+    g3.setCurrentAndTargetValue (dB (6.0f));
 
     odGain.reset (osRate, 0.03);
     odLevel.reset (osRate, 0.03);
@@ -200,6 +244,7 @@ void AmpProcessor::prepareToPlay (double sr, int samplesPerBlock)
 
     lastInputGain = dB (*pInput);
     lastCabGain = 1.0f;
+    lastEqIn = lastEqOut = 1.0f;
     env = 0.0f;
     gateGain = 1.0f;
     gateAttack  = 1.0f - std::exp (-1.0f / (0.002f * (float) sr));
@@ -208,18 +253,34 @@ void AmpProcessor::prepareToPlay (double sr, int samplesPerBlock)
 
 void AmpProcessor::updateTone (bool force)
 {
-    const float v[4] { pBass->load(), pMid->load(), pTreble->load(), pPresence->load() };
+    const int model = juce::jlimit (0, 2, juce::roundToInt (pAmpModel->load()));
+    const float v[5] { pBass->load(), pMid->load(), pTreble->load(), pPresence->load(), (float) model };
 
-    if (force || v[0] != lastTone[0])
-        setCoeffs (bassF, Coeffs::makeLowShelf (sampleRate, 100.0f, 0.7f, dB (knobToDb (v[0]))));
-    if (force || v[1] != lastTone[1])
-        setCoeffs (midF, Coeffs::makePeakFilter (sampleRate, 700.0f, 0.8f, dB (knobToDb (v[1]))));
-    if (force || v[2] != lastTone[2])
-        setCoeffs (trebleF, Coeffs::makeHighShelf (sampleRate, 3200.0f, 0.7f, dB (knobToDb (v[2]))));
-    if (force || v[3] != lastTone[3])
-        setCoeffs (presenceF, Coeffs::makeHighShelf (sampleRate, 5500.0f, 0.7f, dB (v[3] * 0.9f)));
+    bool changed = force;
+    for (int i = 0; i < 5; ++i)
+        if (v[i] != lastTone[i]) changed = true;
+    if (! changed) return;
 
-    for (int i = 0; i < 4; ++i) lastTone[i] = v[i];
+    const auto& vc = voicings[model];
+
+    // Voicing-dependent filters (input tightness and coupling between stages)
+    if (force || model != lastModel)
+    {
+        setCoeffs (tightHP,  Coeffs::makeHighPass (sampleRate, vc.tightHz, 0.707f));
+        setCoeffs (interHP,  Coeffs::makeHighPass (osRate, vc.interHpHz, 0.707f));
+        setCoeffs (inter2HP, Coeffs::makeHighPass (osRate, vc.interHpHz, 0.707f));
+        setCoeffs (interLP,  Coeffs::makeLowPass  (osRate, vc.interLpHz, 0.707f));
+        setCoeffs (inter2LP, Coeffs::makeLowPass  (osRate, vc.interLpHz, 0.707f));
+        lastModel = model;
+    }
+
+    // Tone stack
+    setCoeffs (bassF,     Coeffs::makeLowShelf  (sampleRate, vc.bassHz, 0.7f, dB (knobToDb (v[0]))));
+    setCoeffs (midF,      Coeffs::makePeakFilter (sampleRate, vc.midHz, vc.midQ, dB (knobToDb (v[1]) + vc.midOffsetDb)));
+    setCoeffs (trebleF,   Coeffs::makeHighShelf (sampleRate, vc.trebleHz, 0.7f, dB (knobToDb (v[2]))));
+    setCoeffs (presenceF, Coeffs::makeHighShelf (sampleRate, vc.presHz, 0.7f, dB (v[3] * 0.9f)));
+
+    for (int i = 0; i < 5; ++i) lastTone[i] = v[i];
 }
 
 void AmpProcessor::updateCab (bool force)
@@ -250,16 +311,17 @@ void AmpProcessor::updateCab (bool force)
 
 void AmpProcessor::updateEq (bool force)
 {
-    const float v[4] { pEqLow->load(), pEqMidG->load(), pEqMidF->load(), pEqHigh->load() };
-
-    if (force || v[0] != lastEq[0])
-        setCoeffs (eqLowF, Coeffs::makeLowShelf (sampleRate, 120.0f, 0.7f, dB (v[0])));
-    if (force || v[1] != lastEq[1] || v[2] != lastEq[2])
-        setCoeffs (eqMidF, Coeffs::makePeakFilter (sampleRate, v[2], 0.9f, dB (v[1])));
-    if (force || v[3] != lastEq[3])
-        setCoeffs (eqHighF, Coeffs::makeHighShelf (sampleRate, 5000.0f, 0.7f, dB (v[3])));
-
-    for (int i = 0; i < 4; ++i) lastEq[i] = v[i];
+    for (int i = 0; i < numEqBands; ++i)
+    {
+        const float v = pEqBand[i]->load();
+        if (force || v != lastEq[i])
+        {
+            const float f = juce::jmin (eqFreqs[i], (float) (sampleRate * 0.45));
+            setCoeffs (eqBands[(size_t) i], Coeffs::makePeakFilter (sampleRate, f, 1.2f, dB (v)));
+            lastEq[i] = v;
+        }
+        eqActive[i] = std::abs (v) > 0.05f;
+    }
 }
 
 void AmpProcessor::loadIR (const juce::File& file)
@@ -287,6 +349,9 @@ void AmpProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
     updateTone (false);
     updateCab (false);
     updateEq (false);
+
+    const int model = juce::jlimit (0, 2, juce::roundToInt (pAmpModel->load()));
+    const auto& vc = voicings[model];
 
     // 1) Input gain (ramped)
     const float inGain = dB (pInput->load());
@@ -319,10 +384,11 @@ void AmpProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
         tightHP.process (ctx);
     }
 
-    // 3) Nonlinear section, 4x oversampled: overdrive pedal -> preamp stage 1 -> stage 2
+    // 3) Nonlinear section, 4x oversampled: overdrive pedal -> preamp stages (1-3)
     const float gain = pGain->load();
-    g1.setTargetValue (dB (6.0f + gain * 3.0f));
-    g2.setTargetValue (dB (6.0f + gain * 1.5f));
+    g1.setTargetValue (dB (vc.g1Base + gain * vc.g1Range));
+    g2.setTargetValue (dB (vc.g2Base + gain * vc.g2Range));
+    g3.setTargetValue (dB (vc.g3Base + gain * vc.g3Range));
     odGain.setTargetValue (dB (pOdDrive->load() * 3.6f));
     odLevel.setTargetValue (dB (pOdLevel->load()));
 
@@ -361,10 +427,10 @@ void AmpProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
     {
         const float g = g1.getNextValue();
         for (int ch = 0; ch < osCh; ++ch)
-            osBlock.setSample (ch, i, tube (osBlock.getSample (ch, i) * g, 0.20f) * 0.9f);
+            osBlock.setSample (ch, i, tube (osBlock.getSample (ch, i) * g, vc.bias1) * vc.out1);
     }
 
-    // Interstage coupling filters
+    // Coupling filters
     {
         juce::dsp::ProcessContextReplacing<float> ctx (osBlock);
         interHP.process (ctx);
@@ -376,7 +442,23 @@ void AmpProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
     {
         const float g = g2.getNextValue();
         for (int ch = 0; ch < osCh; ++ch)
-            osBlock.setSample (ch, i, tube (osBlock.getSample (ch, i) * g, 0.10f) * 0.8f);
+            osBlock.setSample (ch, i, tube (osBlock.getSample (ch, i) * g, vc.bias2) * vc.out2);
+    }
+
+    // Stage 3 (high-gain voicings only)
+    if (vc.stage3)
+    {
+        {
+            juce::dsp::ProcessContextReplacing<float> ctx (osBlock);
+            inter2HP.process (ctx);
+            inter2LP.process (ctx);
+        }
+        for (int i = 0; i < osN; ++i)
+        {
+            const float g = g3.getNextValue();
+            for (int ch = 0; ch < osCh; ++ch)
+                osBlock.setSample (ch, i, tube (osBlock.getSample (ch, i) * g, vc.bias3) * vc.out3);
+        }
     }
 
     oversampler->processSamplesDown (block);
@@ -395,7 +477,7 @@ void AmpProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
     {
         auto* d = buffer.getWritePointer (ch);
         for (int i = 0; i < numSamples; ++i)
-            d[i] = std::tanh (d[i] * 1.2f) * 0.9f;
+            d[i] = std::tanh (d[i] * vc.powerDrive) * 0.9f;
     }
 
     const int cabType = juce::roundToInt (pCabType->load());
@@ -423,14 +505,21 @@ void AmpProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
     buffer.applyGainRamp (0, numSamples, lastCabGain, cabGain);
     lastCabGain = cabGain;
 
-    // 7) Post-cabinet EQ
-    if (pEqOn->load() > 0.5f)
+    // 7) 10-band graphic EQ (gain in -> 10 bands -> volume out)
+    const bool eqOn = pEqOn->load() > 0.5f;
+    const float eqIn  = eqOn ? dB (pEqGain->load()) : 1.0f;
+    const float eqOut = eqOn ? dB (pEqVol->load())  : 1.0f;
+    buffer.applyGainRamp (0, numSamples, lastEqIn, eqIn);
+    lastEqIn = eqIn;
+    if (eqOn)
     {
         juce::dsp::ProcessContextReplacing<float> ctx (block);
-        eqLowF.process (ctx);
-        eqMidF.process (ctx);
-        eqHighF.process (ctx);
+        for (int i = 0; i < numEqBands; ++i)
+            if (eqActive[i])
+                eqBands[(size_t) i].process (ctx);
     }
+    buffer.applyGainRamp (0, numSamples, lastEqOut, eqOut);
+    lastEqOut = eqOut;
 
     // 8) Delay (feedback with tone-darkened repeats)
     if (pDelayOn->load() > 0.5f)

@@ -12,13 +12,13 @@ namespace
     // Layout grid: 12 columns x 3 rows
     const PanelDef panels[] =
     {
-        { "NOISE GATE", 0, 0, 3, 0xff8a2a2a, 0xff4a1515, 0xffff5a4a },
-        { "OVERDRIVE",  0, 3, 4, 0xff3f8f3f, 0xff1f4f1f, 0xffb6ff6a },
-        { "DELAY",      0, 7, 5, 0xff2d5aa0, 0xff162f55, 0xff6ab0ff },
-        { "AMP",        1, 0, 7, 0xff1c1c1e, 0xff0c0c0d, 0xffe0b040 },
-        { "REVERB",     1, 7, 5, 0xff5b3a8c, 0xff2c1c47, 0xffc79bff },
-        { "CABINET",    2, 0, 7, 0xff4a3426, 0xff261a12, 0xffff8c1a },
-        { "EQ",         2, 7, 5, 0xff5c6068, 0xff2d2f34, 0xffd8dde6 }
+        { "NOISE GATE",   0, 0, 3, 0xff8a2a2a, 0xff4a1515, 0xffff5a4a },
+        { "OVERDRIVE",    0, 3, 4, 0xff3f8f3f, 0xff1f4f1f, 0xffb6ff6a },
+        { "DELAY",        0, 7, 5, 0xff2d5aa0, 0xff162f55, 0xff6ab0ff },
+        { "AMP",          1, 0, 7, 0xff1c1c1e, 0xff0c0c0d, 0xffe0b040 },
+        { "REVERB",       1, 7, 5, 0xff5b3a8c, 0xff2c1c47, 0xffc79bff },
+        { "CABINET",      2, 0, 7, 0xff4a3426, 0xff261a12, 0xffff8c1a },
+        { "10 BAND EQ",   2, 7, 5, 0xff7d838c, 0xff4d525a, 0xffd8dde6 }
     };
 
     struct KnobDef
@@ -41,9 +41,7 @@ namespace
         { "revSize",   "SIZE",      4, 1 }, { "revDamp",   "DAMP",      4, 2 },
         { "revWidth",  "WIDTH",     4, 3 }, { "revMix",    "MIX",       4, 4 },
         { "cabLow",    "LOW CUT",   5, 2 }, { "cabHigh",   "HIGH CUT",  5, 3 }, { "cabRes",    "RESONANCE", 5, 4 },
-        { "cabMic",    "MIC",       5, 5 }, { "cabLevel",  "LEVEL",     5, 6 },
-        { "eqLow",     "LOW",       6, 1 }, { "eqMidG",    "MID",       6, 2 },
-        { "eqMidF",    "MID FREQ",  6, 3 }, { "eqHigh",    "HIGH",      6, 4 }
+        { "cabMic",    "MIC",       5, 5 }, { "cabLevel",  "LEVEL",     5, 6 }
     };
 
     struct ToggleDef { const char* id; int panel; };
@@ -52,6 +50,12 @@ namespace
     {
         { "gateOn", 0 }, { "odOn", 1 }, { "delayOn", 2 }, { "revOn", 4 }, { "eqOn", 6 }
     };
+
+    // MXR M108 order: VOL, 31, 62, 125, 250, 500, 1K, 2K, 4K, 8K, 16K, GAIN
+    const char* eqSliderIds[12]    { "eqVol", "eq0", "eq1", "eq2", "eq3", "eq4",
+                                     "eq5", "eq6", "eq7", "eq8", "eq9", "eqGain" };
+    const char* eqSliderLabels[12] { "VOL", "31", "62", "125", "250", "500",
+                                     "1K", "2K", "4K", "8K", "16K", "GAIN" };
 }
 
 constexpr int AmpEditor::rowY[3];
@@ -91,6 +95,35 @@ AmpEditor::AmpEditor (AmpProcessor& p) : AudioProcessorEditor (&p), processor (p
         addAndMakeVisible (t);
         toggleAtts[(size_t) i] = std::make_unique<ButtonAtt> (p.apvts, toggleDefs[i].id, t);
     }
+
+    // 10-band EQ faders
+    for (int i = 0; i < numEqSliders; ++i)
+    {
+        auto& s = eqSliders[(size_t) i];
+        s.setSliderStyle (juce::Slider::LinearVertical);
+        s.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+        s.setPopupDisplayEnabled (true, true, this);
+        s.setDoubleClickReturnValue (true, 0.0);
+        addAndMakeVisible (s);
+
+        auto& l = eqLabels[(size_t) i];
+        l.setText (eqSliderLabels[i], juce::dontSendNotification);
+        l.setJustificationType (juce::Justification::centred);
+        l.setColour (juce::Label::textColourId, juce::Colours::white);
+        l.setFont (juce::FontOptions (10.0f, juce::Font::bold));
+        addAndMakeVisible (l);
+
+        eqAtts[(size_t) i] = std::make_unique<SliderAtt> (p.apvts, eqSliderIds[i], s);
+    }
+
+    // Amp model selector
+    ampBox.addItemList (p.apvts.getParameter ("ampModel")->getAllValueStrings(), 1);
+    ampBox.setColour (juce::ComboBox::backgroundColourId, juce::Colour (0xff1a1a1d));
+    ampBox.setColour (juce::ComboBox::textColourId, juce::Colours::white);
+    ampBox.setColour (juce::ComboBox::outlineColourId, juce::Colour (0xffe0b040));
+    ampBox.setColour (juce::ComboBox::arrowColourId, juce::Colour (0xffe0b040));
+    addAndMakeVisible (ampBox);
+    ampAtt = std::make_unique<ComboAtt> (p.apvts, "ampModel", ampBox);
 
     // Cabinet selector + IR loader
     cabBox.addItemList (p.apvts.getParameter ("cabType")->getAllValueStrings(), 1);
@@ -186,11 +219,29 @@ void AmpEditor::resized()
         knobs[(size_t) i].slider.setBounds (r);
     }
 
-    for (int i = 0; i < numToggles; ++i)
+    // Footswitch toggles sit in the first cell of each pedal panel
+    for (int i = 0; i < numToggles - 1; ++i)
     {
         const auto& pd = panels[toggleDefs[i].panel];
         toggles[(size_t) i].setBounds (cellRect (pd.row, pd.col).reduced (8, 34));
     }
+
+    // 10-band EQ: small ON switch at the top-left, faders below
+    const int eqPanelX = 10 + 7 * cellW + 3;
+    toggles[(size_t) (numToggles - 1)].setBounds (eqPanelX + 8, rowY[2] + 4, 66, 20);
+
+    const int eqX = eqPanelX + 8;
+    const int colW = (5 * cellW - 6 - 16) / numEqSliders;
+    const int eqY = rowY[2] + 28;
+    for (int i = 0; i < numEqSliders; ++i)
+    {
+        const int x = eqX + i * colW;
+        eqSliders[(size_t) i].setBounds (x + 2, eqY, colW - 4, 100);
+        eqLabels[(size_t) i].setBounds (x, eqY + 102, colW, 14);
+    }
+
+    // Amp model selector in the AMP panel header
+    ampBox.setBounds (10 + 3 + 12, rowY[1] + 3, 210, 22);
 
     // Cabinet panel: selector in the first two cells
     const auto cab = cellRect (2, 0, 2);
