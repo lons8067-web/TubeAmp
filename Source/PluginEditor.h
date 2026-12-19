@@ -100,9 +100,14 @@ public:
         g.setColour (on ? accent : juce::Colour (0xff2a2a2d));
         g.fillEllipse (led);
 
+        // button text "OFFTEXT|ONTEXT" (defaults: OFF / ON)
+        juce::String offText ("OFF"), onText ("ON");
+        const auto parts = juce::StringArray::fromTokens (b.getButtonText(), "|", "");
+        if (parts.size() == 2) { offText = parts[0]; onText = parts[1]; }
+
         g.setColour (juce::Colours::white);
         g.setFont (juce::FontOptions (small ? 11.0f : 14.0f, juce::Font::bold));
-        g.drawText (on ? "ON" : "OFF", r.withTrimmedLeft (small ? 20.0f : 28.0f), juce::Justification::centred);
+        g.drawText (on ? onText : offText, r.withTrimmedLeft (small ? 20.0f : 28.0f), juce::Justification::centred);
     }
 };
 
@@ -126,11 +131,11 @@ private:
         std::unique_ptr<SliderAtt> attachment;
     };
 
-    static constexpr int numKnobs = 25;
-    static constexpr int numToggles = 5;
+    static constexpr int numKnobs = 36;
+    static constexpr int numToggles = 11;
     static constexpr int numEqSliders = 12;   // VOL, 10 bands, GAIN
     static constexpr int cellW = 90;
-    static constexpr int rowY[3] { 60, 220, 380 };
+    static constexpr int rowY[4] { 60, 220, 380, 540 };
 
     AmpProcessor& processor;
     AmpLookAndFeel laf;
@@ -145,6 +150,8 @@ private:
 
     juce::ComboBox ampBox;
     std::unique_ptr<ComboAtt> ampAtt;
+    juce::ComboBox rectBox;
+    std::unique_ptr<ComboAtt> rectAtt;
 
     juce::ComboBox cabBox;
     std::unique_ptr<ComboAtt> cabAtt;

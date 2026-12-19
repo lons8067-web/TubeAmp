@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include "AmpModels.h"
 
 class AmpProcessor : public juce::AudioProcessor
 {
@@ -50,21 +51,30 @@ private:
     void updateTone (bool force);
     void updateCab (bool force);
     void updateEq (bool force);
+    void updateEq81 (bool force);
 
     std::unique_ptr<Oversampler> oversampler;
 
     Stage tightHP;
-    Stage interHP, interLP, inter2HP, inter2LP;
+    Stage interHP, interLP;
     Stage bassF, midF, trebleF, presenceF;
     Stage outHP;
     Stage cabHP, cabRes, cabDip, cabPeak, cabLP1, cabLP2;
     std::array<Stage, numEqBands> eqBands;
+    Stage e81Hp, e81Hp1, e81Lp, e81Lf, e81Lmf, e81Hmf, e81Hf;   // EQ-81 (Neve style)
 
     juce::dsp::Convolution convolution;
+
+    // Schematic-based models (Marshall Plexi, Mesa Dual Rectifier)
+    ampmodels::TriodePreamp preamp;
+    ampmodels::TmbStack tmbStack;
+    ampmodels::PowerAmp powerAmp;
+    int lastPreampModel = -1;
+    float lastPreampGain = -1.0f;
     Delay delayLine;
     juce::dsp::Reverb reverb;
 
-    SmoothedMul g1, g2, g3, odGain, odLevel;
+    SmoothedMul g1, g2, odGain, odLevel;
     Smoothed masterSmooth, delaySamples;
 
     // Overdrive pedal state (one-pole filters, per channel, oversampled rate)
@@ -78,6 +88,9 @@ private:
     float lastInputGain = 1.0f;
     float lastCabGain = 1.0f;
     float lastEqIn = 1.0f, lastEqOut = 1.0f;
+    float lastE81In = 1.0f, lastE81Out = 1.0f;
+    float lastE81[13];
+    bool e81Active[6] {};
     float env = 0.0f, gateGain = 1.0f;
     float gateAttack = 0.01f, envRelease = 0.999f;
     double sampleRate = 44100.0;
@@ -97,6 +110,7 @@ private:
     std::atomic<float>* pPresence = nullptr;
     std::atomic<float>* pMaster   = nullptr;
     std::atomic<float>* pAmpModel = nullptr;
+    std::atomic<float>* pRectifier = nullptr;
     std::atomic<float>* pGateOn   = nullptr;
     std::atomic<float>* pGate     = nullptr;
     std::atomic<float>* pGateRel  = nullptr;
@@ -114,6 +128,23 @@ private:
     std::atomic<float>* pEqVol    = nullptr;
     std::atomic<float>* pEqGain   = nullptr;
     std::atomic<float>* pEqBand[numEqBands] {};
+    std::atomic<float>* pE81On = nullptr;
+    std::atomic<float>* pE81In = nullptr;
+    std::atomic<float>* pE81Out = nullptr;
+    std::atomic<float>* pE81Mic = nullptr;
+    std::atomic<float>* pE81LfF = nullptr;
+    std::atomic<float>* pE81LfG = nullptr;
+    std::atomic<float>* pE81LfBell = nullptr;
+    std::atomic<float>* pE81LmfF = nullptr;
+    std::atomic<float>* pE81LmfG = nullptr;
+    std::atomic<float>* pE81LmfQ = nullptr;
+    std::atomic<float>* pE81HmfF = nullptr;
+    std::atomic<float>* pE81HmfG = nullptr;
+    std::atomic<float>* pE81HmfQ = nullptr;
+    std::atomic<float>* pE81HfF = nullptr;
+    std::atomic<float>* pE81HfG = nullptr;
+    std::atomic<float>* pE81HfBell = nullptr;
+    std::atomic<float>* pE81Filter = nullptr;
     std::atomic<float>* pDelayOn  = nullptr;
     std::atomic<float>* pDelayTime = nullptr;
     std::atomic<float>* pDelayFb  = nullptr;

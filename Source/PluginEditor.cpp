@@ -9,7 +9,7 @@ namespace
         juce::uint32 top, bottom, accent;
     };
 
-    // Layout grid: 12 columns x 3 rows
+    // Layout grid: 12 columns x 4 rows
     const PanelDef panels[] =
     {
         { "NOISE GATE",   0, 0, 3, 0xff8a2a2a, 0xff4a1515, 0xffff5a4a },
@@ -18,7 +18,8 @@ namespace
         { "AMP",          1, 0, 7, 0xff1c1c1e, 0xff0c0c0d, 0xffe0b040 },
         { "REVERB",       1, 7, 5, 0xff5b3a8c, 0xff2c1c47, 0xffc79bff },
         { "CABINET",      2, 0, 7, 0xff4a3426, 0xff261a12, 0xffff8c1a },
-        { "10 BAND EQ",   2, 7, 5, 0xff7d838c, 0xff4d525a, 0xffd8dde6 }
+        { "10 BAND EQ",   2, 7, 5, 0xff7d838c, 0xff4d525a, 0xffd8dde6 },
+        { "EQ-81  NEVE STYLE", 3, 0, 12, 0xff2f5675, 0xff152b3d, 0xffe8dcc0 }
     };
 
     struct KnobDef
@@ -27,6 +28,7 @@ namespace
         const char* name;
         int panel;      // index into panels
         int col;        // column inside the panel
+        juce::uint32 accent = 0;   // 0 = use the panel colour
     };
 
     const KnobDef knobDefs[] =
@@ -41,14 +43,38 @@ namespace
         { "revSize",   "SIZE",      4, 1 }, { "revDamp",   "DAMP",      4, 2 },
         { "revWidth",  "WIDTH",     4, 3 }, { "revMix",    "MIX",       4, 4 },
         { "cabLow",    "LOW CUT",   5, 2 }, { "cabHigh",   "HIGH CUT",  5, 3 }, { "cabRes",    "RESONANCE", 5, 4 },
-        { "cabMic",    "MIC",       5, 5 }, { "cabLevel",  "LEVEL",     5, 6 }
+        { "cabMic",    "MIC",       5, 5 }, { "cabLevel",  "LEVEL",     5, 6 },
+        // EQ-81
+        { "eq81In",      "IN dB",   7, 0, 0xffe05050 }, { "eq81Out",     "OUT dB",  7, 1, 0xff4a90f0 },
+        { "eq81LfFreq",  "LF Hz",   7, 2 },             { "eq81LfGain",  "LF",      7, 3 },
+        { "eq81LmfFreq", "LMF Hz",  7, 4 },             { "eq81LmfGain", "LMF",     7, 5 },
+        { "eq81HmfFreq", "HMF kHz", 7, 6 },             { "eq81HmfGain", "HMF",     7, 7 },
+        { "eq81HfFreq",  "HF kHz",  7, 8 },             { "eq81HfGain",  "HF",      7, 9 },
+        { "eq81Filter",  "FILTER",  7, 10, 0xff4a90f0 }
     };
 
-    struct ToggleDef { const char* id; int panel; };
+    struct ToggleDef
+    {
+        const char* id;
+        int panel;          // colour comes from this panel
+        int row, col;       // position on the grid
+        bool header;        // true: small switch in the panel header, false: footswitch in a cell
+        const char* text;   // "OFF|ON" style label, empty = default
+    };
 
     const ToggleDef toggleDefs[] =
     {
-        { "gateOn", 0 }, { "odOn", 1 }, { "delayOn", 2 }, { "revOn", 4 }, { "eqOn", 6 }
+        { "gateOn",     0, 0, 0,  false, "" },
+        { "odOn",       1, 0, 3,  false, "" },
+        { "delayOn",    2, 0, 7,  false, "" },
+        { "revOn",      4, 1, 7,  false, "" },
+        { "eqOn",       6, 2, 7,  true,  "" },
+        { "eq81On",     7, 3, 11, false, "" },
+        { "eq81Mic",    7, 3, 0,  true,  "LINE|MIC" },
+        { "eq81LfBell", 7, 3, 3,  true,  "SHELF|BELL" },
+        { "eq81LmfHiQ", 7, 3, 5,  true,  "LO Q|HI Q" },
+        { "eq81HmfHiQ", 7, 3, 7,  true,  "LO Q|HI Q" },
+        { "eq81HfBell", 7, 3, 9,  true,  "SHELF|BELL" }
     };
 
     // MXR M108 order: VOL, 31, 62, 125, 250, 500, 1K, 2K, 4K, 8K, 16K, GAIN
@@ -58,7 +84,7 @@ namespace
                                      "1K", "2K", "4K", "8K", "16K", "GAIN" };
 }
 
-constexpr int AmpEditor::rowY[3];
+constexpr int AmpEditor::rowY[4];
 
 AmpEditor::AmpEditor (AmpProcessor& p) : AudioProcessorEditor (&p), processor (p)
 {
@@ -68,7 +94,7 @@ AmpEditor::AmpEditor (AmpProcessor& p) : AudioProcessorEditor (&p), processor (p
     {
         auto& k = knobs[(size_t) i];
         const auto& d = knobDefs[i];
-        const juce::Colour accent (panels[d.panel].accent);
+        const juce::Colour accent (d.accent != 0 ? d.accent : panels[d.panel].accent);
 
         k.slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
         k.slider.setRotaryParameters (juce::MathConstants<float>::pi * 1.2f,
@@ -92,6 +118,8 @@ AmpEditor::AmpEditor (AmpProcessor& p) : AudioProcessorEditor (&p), processor (p
     {
         auto& t = toggles[(size_t) i];
         t.setColour (juce::ToggleButton::tickColourId, juce::Colour (panels[toggleDefs[i].panel].accent));
+        if (toggleDefs[i].text[0] != 0)
+            t.setButtonText (toggleDefs[i].text);
         addAndMakeVisible (t);
         toggleAtts[(size_t) i] = std::make_unique<ButtonAtt> (p.apvts, toggleDefs[i].id, t);
     }
@@ -124,6 +152,15 @@ AmpEditor::AmpEditor (AmpProcessor& p) : AudioProcessorEditor (&p), processor (p
     ampBox.setColour (juce::ComboBox::arrowColourId, juce::Colour (0xffe0b040));
     addAndMakeVisible (ampBox);
     ampAtt = std::make_unique<ComboAtt> (p.apvts, "ampModel", ampBox);
+
+    // Rectifier: Bold (silicon diodes) or Spongy (tube) - changes the power supply sag
+    rectBox.addItemList (p.apvts.getParameter ("rectifier")->getAllValueStrings(), 1);
+    rectBox.setColour (juce::ComboBox::backgroundColourId, juce::Colour (0xff1a1a1d));
+    rectBox.setColour (juce::ComboBox::textColourId, juce::Colours::white);
+    rectBox.setColour (juce::ComboBox::outlineColourId, juce::Colour (0xffe0b040));
+    rectBox.setColour (juce::ComboBox::arrowColourId, juce::Colour (0xffe0b040));
+    addAndMakeVisible (rectBox);
+    rectAtt = std::make_unique<ComboAtt> (p.apvts, "rectifier", rectBox);
 
     // Cabinet selector + IR loader
     cabBox.addItemList (p.apvts.getParameter ("cabType")->getAllValueStrings(), 1);
@@ -165,7 +202,7 @@ AmpEditor::AmpEditor (AmpProcessor& p) : AudioProcessorEditor (&p), processor (p
         });
     };
 
-    setSize (1100, 550);
+    setSize (1100, 710);
 }
 
 AmpEditor::~AmpEditor()
@@ -219,17 +256,18 @@ void AmpEditor::resized()
         knobs[(size_t) i].slider.setBounds (r);
     }
 
-    // Footswitch toggles sit in the first cell of each pedal panel
-    for (int i = 0; i < numToggles - 1; ++i)
+    // Toggles: footswitches inside a cell, or small switches in the panel header strip
+    for (int i = 0; i < numToggles; ++i)
     {
-        const auto& pd = panels[toggleDefs[i].panel];
-        toggles[(size_t) i].setBounds (cellRect (pd.row, pd.col).reduced (8, 34));
+        const auto& d = toggleDefs[i];
+        if (d.header)
+            toggles[(size_t) i].setBounds (10 + d.col * cellW + 10, rowY[d.row] + 3, 70, 20);
+        else
+            toggles[(size_t) i].setBounds (cellRect (d.row, d.col).reduced (8, 34));
     }
 
-    // 10-band EQ: small ON switch at the top-left, faders below
+    // 10-band EQ faders
     const int eqPanelX = 10 + 7 * cellW + 3;
-    toggles[(size_t) (numToggles - 1)].setBounds (eqPanelX + 8, rowY[2] + 4, 66, 20);
-
     const int eqX = eqPanelX + 8;
     const int colW = (5 * cellW - 6 - 16) / numEqSliders;
     const int eqY = rowY[2] + 28;
@@ -241,7 +279,8 @@ void AmpEditor::resized()
     }
 
     // Amp model selector in the AMP panel header
-    ampBox.setBounds (10 + 3 + 12, rowY[1] + 3, 210, 22);
+    ampBox.setBounds (10 + 3 + 12, rowY[1] + 3, 180, 22);
+    rectBox.setBounds (10 + 3 + 12 + 188, rowY[1] + 3, 130, 22);
 
     // Cabinet panel: selector in the first two cells
     const auto cab = cellRect (2, 0, 2);
